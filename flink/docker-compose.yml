@@ -1,0 +1,61 @@
+version: "2.2"
+services:
+  jobmanager:
+    image: flink:2.1.0-scala_2.12
+    ports:
+      - "8081:8081"
+    command: jobmanager
+    # JobManager 使用簡單單行格式
+    volumes:
+      - ./config/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml
+    environment:
+      - |
+        FLINK_PROPERTIES=
+        jobmanager.rpc.address: jobmanager   
+
+  # 2. TaskManager 群組 A (4 個 Task Slot/容器)
+  taskmanager-group-a:
+    image: flink:2.1.0-scala_2.12
+    depends_on:
+      - jobmanager
+    command: taskmanager
+    scale: 1
+    volumes:
+      - ./config/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml
+    environment:
+      - |
+        FLINK_PROPERTIES=
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 5
+
+
+
+  # 3. TaskManager 群組 B (1 個 Task Slot/容器)
+  taskmanager-group-b:
+    image: flink:2.1.0-scala_2.12
+    depends_on:
+      - jobmanager
+    command: taskmanager
+    scale: 1
+    volumes:
+      - ./config/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml
+    environment:
+      - |
+        FLINK_PROPERTIES=
+        jobmanager.rpc.address: jobmanager   
+        taskmanager.numberOfTaskSlots: 3
+
+
+  taskmanager-group-c:
+    image: flink:2.1.0-scala_2.12
+    depends_on:
+      - jobmanager
+    command: taskmanager
+    scale: 1
+    volumes:
+      - ./config/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml
+    environment:
+      - |
+        FLINK_PROPERTIES=
+        jobmanager.rpc.address: jobmanager   
+        taskmanager.numberOfTaskSlots: 8

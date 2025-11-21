@@ -1,0 +1,14 @@
+
+# flink-conf.yaml 內容
+# 確保 JobManager 知道其外部名稱
+jobmanager.host: jobmanager
+jobmanager.rpc.address: jobmanager
+jobmanager.rpc.port: 6123
+jobmanager.bind-host: 0.0.0.0
+rest.bind-host: 0.0.0.0
+
+# TaskManager 必須使用自身的服務名稱作為 Hostname (或讓 Flink自動推斷)
+taskmanager.bind-host: 0.0.0.0
+taskmanager.numberOfTaskSlots: 1
+
+
