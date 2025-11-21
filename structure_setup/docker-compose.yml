@@ -1,0 +1,172 @@
+version: "3.8"
+
+services:
+  # --------------------
+  # 1. Kafka & Zookeeper (數據源 & Metrics 目的地)
+  # --------------------
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    hostname: zookeeper
+    container_name: zookeeper
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data # 具名 Volume
+      - zookeeper_log:/var/lib/zookeeper/log   # 具名 Volume
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    hostname: kafka
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka_data:/var/lib/kafka/data # 將容器內部日誌目錄映射到具名 Volume
+
+  # --------------------
+  # 2. Flink JobManager (20 核心環境 - 運行 Source Operator)
+  # --------------------
+  jobmanager:
+    # 建議使用 Java 穩定版本，替換為您實際使用的 Flink 版本
+    image: flink:2.1.0-scala_2.12-java17
+    hostname: jobmanager
+    container_name: jobmanager
+    ports:
+      - "8081:8081" # REST API
+      - "6123:6123" # <--- 新增 RPC 端口映射
+    command: jobmanager
+    volumes:
+      # 掛載 flink-conf.yaml 文件來配置 Kafka Metrics Reporter
+      - ./config/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml
+      # 覆蓋掉預設的 config.yaml 因為parallelism, taskslot 不對
+      - ./config/config.yaml:/opt/flink/conf/config.yaml
+      # 掛載 nexmark jar 檔案 在容器內簡化jar檔名稱  到底有沒有 original
+      - ./jobs/nexmark-flink-0.3-SNAPSHOT.jar:/opt/flink/usrlib/nexmark.jar
+      # nexmark 的配置檔案 改複製到 :/opt/flink/conf/ 之下看能不能讀取到
+      - ./jobs/nexmark.yaml:/opt/nexmark/nexmark.yaml
+      # 掛載 queries 目錄
+      - ./jobs/queries:/opt/nexmark/queries
+      # kafka jar
+      - ./jobs/flink-sql-connector-kafka-4.0.1-2.0.jar:/opt/flink/lib/kafka.jar
+    environment:
+      # 確保所有 TM 知道 JobManager 的 RPC 位址
+      - JOB_MANAGER_RPC_ADDRESS=jobmanager
+      - FLINK_CLASSPATH=/opt/nexmark/*
+    deploy:
+      resources:
+        limits:
+          # 論文中 JM/Source 部署在 20 核心容器。這裡為 JM 預留足夠資源。
+          cpus: '12'
+
+  # --------------------
+  # 3. TaskManagers (異構配置 - 總計 4 個 TaskManager)
+  # --------------------
+
+  # TM A: 20 核心 (一般運算能力)
+  tm-20c-1:
+    #image: flink:2.1.0-scala_2.12-java17
+    build:
+      context: .
+      dockerfile: Dockerfile  # 指向我們新創建的 Dockerfile
+    hostname: tm-20c-1
+    container_name: tm-20c-1
+    command: taskmanager
+    volumes:
+      - ./config/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml
+      # kafka jar
+      - ./jobs/flink-sql-connector-kafka-4.0.1-2.0.jar:/opt/flink/lib/kafka.jar
+    environment:
+      - JOB_MANAGER_RPC_ADDRESS=jobmanager
+      - TASK_MANAGER_NUMBER_OF_TASK_SLOTS=10 # 論文設定
+    depends_on:
+      - jobmanager
+    deploy:
+      resources:
+        limits:
+          cpus: '12'
+
+  # TM B: 20 核心 (模擬網路瓶頸 - 需要額外執行 tc)
+  tm-20c-2-net:
+    build:
+      context: .
+      dockerfile: Dockerfile  # 指向我們新創建的 Dockerfile
+    hostname: tm-20c-2-net
+    container_name: tm-20c-2-net
+    command: taskmanager
+    cap_add:                 # 授予網路管理權限
+      - NET_ADMIN
+    volumes:
+      - ./config/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml
+      # kafka jar
+      - ./jobs/flink-sql-connector-kafka-4.0.1-2.0.jar:/opt/flink/lib/kafka.jar
+    environment:
+      - JOB_MANAGER_RPC_ADDRESS=jobmanager
+      - TASK_MANAGER_NUMBER_OF_TASK_SLOTS=10
+    depends_on:
+      - jobmanager
+    deploy:
+      resources:
+        limits:
+          cpus: '12'
+
+  # TM C: 10 核心 (模擬 CPU 瓶頸)
+  tm-10c-3-cpu:
+    # image: flink:2.1.0-scala_2.12-java17
+    build:
+      context: .
+      dockerfile: Dockerfile  # 指向我們新創建的 Dockerfile
+    hostname: tm-10c-3-cpu
+    container_name: tm-10c-3-cpu
+    command: taskmanager
+    volumes:
+      - ./config/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml
+      # kafka jar
+      - ./jobs/flink-sql-connector-kafka-4.0.1-2.0.jar:/opt/flink/lib/kafka.jar
+    environment:
+      - JOB_MANAGER_RPC_ADDRESS=jobmanager
+      - TASK_MANAGER_NUMBER_OF_TASK_SLOTS=10
+    depends_on:
+      - jobmanager
+    deploy:
+      resources:
+        limits:
+          cpus: '8' # 核心數限制為 10
+
+  # TM D: 20 核心 (一般運算能力)
+  tm-20c-4:
+    #image: flink:2.1.0-scala_2.12-java17
+    build:
+      context: .
+      dockerfile: Dockerfile  # 指向我們新創建的 Dockerfile
+    hostname: tm-20c-4
+    container_name: tm-20c-4
+    command: taskmanager
+    volumes:
+      - ./config/flink-conf.yaml:/opt/flink/conf/flink-conf.yaml
+      # kafka jar
+      - ./jobs/flink-sql-connector-kafka-4.0.1-2.0.jar:/opt/flink/lib/kafka.jar
+    environment:
+      - JOB_MANAGER_RPC_ADDRESS=jobmanager
+      - TASK_MANAGER_NUMBER_OF_TASK_SLOTS=10
+    depends_on:
+      - jobmanager
+    deploy:
+      resources:
+        limits:
+          cpus: '12'
+
+volumes:
+  zookeeper_data:
+  zookeeper_log:
+  kafka_data:

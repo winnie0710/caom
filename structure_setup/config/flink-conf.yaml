@@ -1,0 +1,28 @@
+# Flink Cluster Configuration File (flink-conf.yaml)
+# 這是用於配置 Flink Cluster 參數的核心文件，特別是 TaskManager 的資源和 Metrics 報告。
+
+# -------------------------------------------------------------------------
+# 1. 任務與資源配置 (Task & Resource Configuration)
+# -------------------------------------------------------------------------
+
+taskmanager.numberOfTaskSlots: 10
+taskmanager.memory.process.size: 4g
+jobmanager.rpc.address: jobmanager
+jobmanager.rpc.port: 6123
+
+# -------------------------------------------------------------------------
+# 2. CAOM 專用：Kafka Metrics Reporter 配置
+# -------------------------------------------------------------------------
+
+metrics.reporter.kafka.factory.class: org.apache.flink.metrics.kafka.KafkaMetricsReporter
+metrics.reporter.kafka.brokers: kafka:9092
+metrics.reporter.kafka.topic: flink-caom-metrics
+metrics.reporter.kafka.interval: 5 SECONDS
+
+# -------------------------------------------------------------------------
+# 3. Metrics 作用域配置 (Scope Configuration)
+# -------------------------------------------------------------------------
+
+metrics.scope.operator: <job_id>.<task_id>.<subtask_index>.<operator_name>
+metrics.scope.task: <job_id>.<task_id>.<subtask_index>
+metrics.scope.tm: <host>.<tm_id>.<tm_attempt_id>
